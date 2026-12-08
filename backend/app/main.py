@@ -11,8 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.routers import ROUTERS
 from app.store import store
+from app.scenario_t6 import bootstrap_if_enabled
 
 app = FastAPI(title="古树名木保护管理系统", version="1.0.0")
+
+# 开发/演示默认播种 T6 终测交割场景（ANCIENT_TREE_SCENARIO=t6）；
+# pytest 使用临时数据库且不设置该变量，保持种子数据原样。
+SCENARIO_BOOTSTRAP = bootstrap_if_enabled()
 
 app.add_middleware(
     CORSMiddleware,

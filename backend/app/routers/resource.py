@@ -94,5 +94,12 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    context = {
+        "remark": payload.remark,
+        "event_time": payload.event_time,
+        "operator": payload.operator,
+        "idempotency_key": payload.idempotency_key,
+        **(payload.context or {}),
+    }
+    entry, message = service.run_action(entry_id, payload.action.strip(), context)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

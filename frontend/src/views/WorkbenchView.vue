@@ -28,6 +28,13 @@
       </span>
     </p>
 
+    <div v-if="caseBanner" class="fd-entry-banner" data-testid="workbench-fd-banner">
+      <span data-testid="workbench-fd-summary">{{ caseBanner.text }}</span>
+      <RouterLink class="btn primary fd-banner-link" :to="caseBanner.to" data-testid="workbench-fd-entry">
+        打开终测交割回执
+      </RouterLink>
+    </div>
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -60,6 +67,14 @@
             >
               {{ action }}
             </button>
+            <RouterLink
+              v-if="meta.key === 'tree_register' || meta.key === 'growth_monitor'"
+              class="link fd-case-link"
+              :to="{ path: '/final-delivery', query: { tree: String(row['古树编号'] ?? '') } }"
+              :data-testid="`row-case-${row.id}`"
+            >
+              {{ meta.key === 'tree_register' && row.status === '已死亡' ? '死亡详情' : '终测案卷' }}
+            </RouterLink>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -103,6 +118,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import { loadDeliveryTodos } from '@/api/final-delivery'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -115,6 +131,28 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+// 终测交割待办摘要（仅古树登记 / 生长监测两个模块展示入口横幅）
+const fdOpenCases = ref(0)
+const fdUnreturned = ref(0)
+const fdPendingMisattach = ref(0)
+
+const caseBanner = computed(() => {
+  if (meta.key !== 'tree_register' && meta.key !== 'growth_monitor') return null
+  if (fdOpenCases.value === 0 && fdUnreturned.value === 0 && fdPendingMisattach.value === 0) {
+    return {
+      text: '终测交割回执已就绪：死亡登记后可在此接办死亡前最终评估（当前无待办案卷）。',
+      to: '/final-delivery',
+    }
+  }
+  const parts: string[] = []
+  if (fdOpenCases.value) parts.push(`${fdOpenCases.value} 个案卷待终测交割`)
+  if (fdUnreturned.value) parts.push(`${fdUnreturned.value} 条未归测量待回报`)
+  if (fdPendingMisattach.value) parts.push(`${fdPendingMisattach.value} 条误挂待处置`)
+  return {
+    text: `终测交割待办：${parts.join('，')}。刷新后可查清未归测量与历史结论。`,
+    to: '/final-delivery',
+  }
+})
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -171,8 +209,21 @@ async function runAction(action: string, row: EntryRow) {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
     await reload()
+    void loadFdSummary()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+async function loadFdSummary() {
+  if (meta.key !== 'tree_register' && meta.key !== 'growth_monitor') return
+  try {
+    const todos = await loadDeliveryTodos()
+    fdOpenCases.value = todos.items.filter((c) => c.stage !== '已办结' && c.stage !== '未立案').length
+    fdUnreturned.value = todos.unreturned.length
+    fdPendingMisattach.value = todos.misattached.filter((o) => o.delivery_state === '误挂待处置').length
+  } catch {
+    // 终测摘要不可用时不影响通用列表
   }
 }
 
@@ -190,5 +241,34 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+onMounted(() => {
+  void reload()
+  void loadFdSummary()
+})
 </script>
+
+<style scoped>
+.fd-entry-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: linear-gradient(90deg, #eef5ef, #f7faf5);
+  border: 1px solid #b9cfc0;
+  border-left: 4px solid #175849;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin: 12px 0;
+  font-size: 13px;
+  color: #234034;
+  line-height: 1.6;
+}
+.fd-banner-link {
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fd-case-link {
+  font-weight: 600;
+}
+</style>

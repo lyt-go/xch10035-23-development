@@ -77,3 +77,42 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 终测交割回执（死亡确认 × 生长监测接续）
+
+古树登记的「登记死亡」会开具一棵树**唯一**的生效死亡登记回执（SQLite 持久化，重复/并发上报幂等合并），
+并在生长监测侧建立「终测交割」案卷。生长监测经办人凭**终测交割回执**接办死亡前最终评估：
+
+- 查清「已实测未回报」的未归测量（如 T6 在 09:54 实测的 72 厘米），支持补报；
+- 严格区分`死前实测`（实测时间早于死亡确认）与`事后误挂`（如 10:03 误挂），
+  晚于死亡时刻或带误挂标记的观测**不能被终测采用、不能形成生长结论**，
+  已死亡古树也不能通过「确认正常」等通用动作恢复生长正常（后端在 `GrowthMonitorService` 与
+  `TreeRegisterService` 做了终局保护）；
+- 终测回执记录**实际采用的死前观测编号**、终测结论、生长口径
+  （`死亡前终测归档·不恢复生长正常`）和班次决定：
+  `保留当班继续交付`（原班任务闭合，巡护员才可派往同时申请该班的邻树）或
+  `转接班历史补查`（原班交接，生成接班历史补查任务）；
+- 录入人员可对未采用/误挂观测执行`驳回误挂 / 作废 / 隔离待核 / 标记未采用`，全过程写入时间线；
+- 死亡回执与终测回执都落在独立台账表（`death_receipts` / `final_receipts` /
+  `shift_tasks` / `patrol_applications` / `case_events`），浏览器中断、刷新或服务重启后
+  按古树编号原样恢复。
+
+前端入口：左侧导航「终测交割」（路由 `/final-delivery`，`frontend/src/views/FinalDeliveryView.vue`），
+古树登记/生长监测列表每行有「死亡详情 / 终测案卷」链接，页顶有待办摘要横幅。
+
+后端实现：
+
+- `app/services/ledger.py`：终测交割台账（持久化、唯一约束、时间解析）；
+- `app/services/final_delivery.py`：案卷聚合与全部办理规则；
+- `app/routers/final_delivery.py`：`/api/final-delivery/...` 接口（`/todos`、`/cases/{tree}`、
+  `/death-receipts/{tree}`、`/receipts/{tree}`、`/death-registrations`、
+  `/observations/{id}/report|dispose`、`/observations/attach`、`/receipts/issue`、
+  `/patrol-applications` 与 `.../{app_no}/assign`）；
+- `app/scenario_t6.py`：幂等的 T6 标准场景种子
+  （TREE-0006/T6 枫香：09:54 的 72cm 未回报、10:00 死亡、10:02 邻树 TREE-0007 申请同班次、
+  10:03 误挂 88cm）。`run.sh` 与 `docker-compose.yml` 默认设置
+  `ANCIENT_TREE_SCENARIO=t6`；pytest 使用临时数据库且不设置该变量，保持 20 模块原始种子。
+  也可手工执行：`cd backend && .venv/bin/python -m app.scenario_t6`。
+
+场景验收测试见 `backend/tests/test_final_delivery.py`（11 个用例，覆盖完整闭环、
+误挂拒绝、派班冲突、转接班分支、并发唯一死亡登记、重启恢复）。
